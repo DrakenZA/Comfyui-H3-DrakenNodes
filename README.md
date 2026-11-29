@@ -119,6 +119,7 @@ All five nodes are under **Add Node → DrakenNodes → H3** (search "Draken" or
 | **H3 Window Plan (Draken)** | Prints the window schedule for a length / window / stride, or (`windows -> length`) the audio-exact length that gives N clean windows with no clamped last window. |
 | **H3 Trim Prefix Content (Draken)** | Drops the footage prefix from decoded frames and audio (exact), or from an H3 AV latent (cut on the 17-frame token grid; `remaining_frames` tells you what is left to trim after decoding). |
 | **H3 Progressive Sampler, multi-stage SelfLift (Draken)** | Progressive-resolution sampling after [SelfLift](https://github.com/facok/comfyui-SelfLift) ([paper](https://arxiv.org/abs/2609.02036)), generalised to any sampler and 2-8 stages. See below. |
+| **H3 Masked Video Latent (Draken)** | Encodes source video into an H3 AV latent under a mask that can change per frame (white = regenerate). `selflift` output works with comfyui-SelfLift unchanged; `native` output works with ComfyUI's own samplers and can keep the source audio. See below. |
 
 ## Long reference videos
 
@@ -213,6 +214,27 @@ latents and for 4D image latents of rectified-flow models.
 * `model_hires` (optional) is used for the final full-resolution stage only.
 * `noise_mask` is honoured at every stage (1 = generate, 0 = keep the original content).
 * Not included: SelfLift's experimental high-res tiling. Its TST node is a model patch and works in front of this one.
+
+## H3 Masked Video Latent (masked video-to-video)
+
+Keeps parts of a source video and regenerates the rest, with a mask that can change from frame to frame. Wire the
+`latent` output of your Reference or Image to Video node into `latent` (it sets size and length), the H3 video VAE,
+the source `frames` (24 fps, at least as long as the latent) and a `MASK`: one mask for the whole clip, or one per
+frame. White regenerates, black keeps the source; `invert_mask` swaps them.
+
+The node converts the mask to H3's latent grid itself. Each 16x16 pixel cell takes the maximum of its pixels, and
+each latent frame takes the maximum of the pixel frames it covers (`1,4,4,4,4`). Anything touched by white is
+regenerated, the same rule H3 uses for its tokens. Feather the mask if you want soft edges.
+
+* **`mask_format: selflift`** (default): a video-only mask in the `[1, 1, T, H, W]` form that
+  [comfyui-SelfLift](https://github.com/facok/comfyui-SelfLift) accepts, so its sampler needs no changes. Connect the
+  output to SelfLift's `latent_image` and keep `highres_tiling` off. SelfLift pins the kept area at both resolutions
+  (exact at full resolution) but always regenerates audio, so `audio` is rejected in this format.
+* **`mask_format: native`**: an audio + video mask for ComfyUI's own samplers (SamplerCustom, KSampler) using H3's
+  native masking, where kept tokens run as clean conditioning. Connect `audio` + `audio_vae` to keep the source
+  soundtrack from the start of the clip; otherwise H3 generates audio.
+
+Both formats work with **H3 Progressive Sampler (Draken)**. The node rejects a latent that already has a noise mask.
 
 ## Wiring
 

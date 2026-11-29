@@ -20,6 +20,7 @@ from .face_squares import FaceMaskSquares
 from .face_highlighter import FaceMaskHighlighter
 from .person_mask import PersonSelection, PersonVideoMask, PersonMaskOverlay
 from .spatial_rope import H3SpatialRoPE
+from .masked_latent import H3MaskedVideoLatent
 
 LOG = logging.getLogger("h3_context_windows")
 FUSE_METHODS = ["pyramid", "relative", "flat", "overlap-linear"]
@@ -692,6 +693,7 @@ NODE_CLASS_MAPPINGS = {
     "DrakenH3WindowPlan": H3WindowPlan,
     "DrakenH3TrimPrefixAV": H3TrimPrefixAV,
     "DrakenH3ProgressiveSampler": H3ProgressiveSampler,
+    "DrakenH3MaskedVideoLatent": H3MaskedVideoLatent,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -711,4 +713,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "DrakenH3WindowPlan": "H3 Window Plan (Draken)",
     "DrakenH3TrimPrefixAV": "H3 Trim Prefix Content (Draken)",
     "DrakenH3ProgressiveSampler": "H3 Progressive Sampler, multi-stage SelfLift (Draken)",
+    "DrakenH3MaskedVideoLatent": "H3 Masked Video Latent (Draken)",
 }
