@@ -21,6 +21,7 @@ from .face_highlighter import FaceMaskHighlighter
 from .person_mask import PersonSelection, PersonVideoMask, PersonMaskOverlay
 from .spatial_rope import H3SpatialRoPE
 from .adaptive_spatial_rope import H3AdaptiveSpatialRoPE
+from .temporal_detail import H3TemporalDetailStabilizer
 from .masked_latent import H3MaskedVideoLatent
 
 LOG = logging.getLogger("h3_context_windows")
@@ -680,6 +681,7 @@ class H3ProgressiveSampler(io.ComfyNode):
 NODE_CLASS_MAPPINGS = {
     "DrakenH3SpatialRoPE": H3SpatialRoPE,
     "DrakenH3AdaptiveSpatialRoPE": H3AdaptiveSpatialRoPE,
+    "DrakenH3TemporalDetailStabilizer": H3TemporalDetailStabilizer,
     "DrakenH3LongReferenceToVideo": H3LongReferenceToVideo,
     "DrakenPersonSelection": PersonSelection,
     "DrakenPersonVideoMask": PersonVideoMask,
@@ -701,6 +703,7 @@ NODE_CLASS_MAPPINGS = {
 NODE_DISPLAY_NAME_MAPPINGS = {
     "DrakenH3SpatialRoPE": "H3 Spatial RoPE (Draken, experimental)",
     "DrakenH3AdaptiveSpatialRoPE": "H3 Adaptive Spatial RoPE (Draken, experimental)",
+    "DrakenH3TemporalDetailStabilizer": "H3 Temporal Detail Stabilizer (Draken, experimental)",
     "DrakenH3LongReferenceToVideo": "H3 Long Reference to Video (Draken)",
     "DrakenPersonSelection": "Person Selection (Draken)",
     "DrakenPersonVideoMask": "Person Video Mask (Draken)",

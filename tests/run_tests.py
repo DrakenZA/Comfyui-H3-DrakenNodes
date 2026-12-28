@@ -77,6 +77,7 @@ def main():
     import test_long_reference_cpu
     import test_spatial_rope_cpu
     import test_adaptive_spatial_rope_cpu
+    import test_temporal_detail_cpu
     import test_masked_latent_cpu
     test_grid.test_basic_grid()
     test_grid.test_plan()
@@ -108,6 +109,8 @@ def main():
     test_spatial_rope_cpu.test_spatial_rope()
     test_adaptive_spatial_rope_cpu.test_adaptive_spatial_rope()
     test_adaptive_spatial_rope_cpu.test_native_adaptive_spatial_rope()
+    test_temporal_detail_cpu.test_temporal_detail()
+    test_temporal_detail_cpu.test_native_temporal_post_cfg()
     test_masked_latent_cpu.test_latent_time_mask()
     test_masked_latent_cpu.test_masked_video_latent_formats()
     print("ALL TESTS OK")

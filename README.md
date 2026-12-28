@@ -511,6 +511,12 @@ uniform and independent high/mid/low rotary frequency scaling, plus static,
 smooth ramp and smooth fade schedules. The old node is unchanged. Start with
 a clean T2V comparison; see [controls, limitations and test plan](docs/h3-adaptive-spatial-rope.md).
 
+**H3 Temporal Detail Stabilizer (Draken, experimental)** is a separate model
+patch for reducing frame-to-frame texture instability using local, motion-gated
+correction of predicted-clean video detail. Use it on either SelfLift branch,
+both, or any normal native H3 AV sampler; the packed audio prediction is kept
+unchanged. See [controls, wiring, limitations and test plan](docs/h3-temporal-detail.md).
+
 ## Tests
 
 Person selector contracts run without ComfyUI or downloaded models:
