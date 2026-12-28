@@ -506,6 +506,11 @@ the same output resolution/token count, with static scaling or a smooth sampling
 ramp. Default 1.0 is a native bypass. Start with 0.90, 0.85 and 1.10; visual quality
 and GPU performance are unverified. See [controls and test procedure](docs/h3-spatial-rope.md).
 
+**H3 Adaptive Spatial RoPE (Draken, experimental)** is a separate node with
+uniform and independent high/mid/low rotary frequency scaling, plus static,
+smooth ramp and smooth fade schedules. The old node is unchanged. Start with
+a clean T2V comparison; see [controls, limitations and test plan](docs/h3-adaptive-spatial-rope.md).
+
 ## Tests
 
 Person selector contracts run without ComfyUI or downloaded models:
