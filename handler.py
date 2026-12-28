@@ -31,6 +31,7 @@ so two model branches with different settings cannot affect each other.
 
 import logging
 import math
+from dataclasses import dataclass, field
 
 import torch
 
@@ -50,8 +51,12 @@ LOG = logging.getLogger("h3_context_windows")
 _LAYOUT_CACHE_MAX = 128
 
 
+@dataclass
 class H3WindowingState(cw.WindowingState):
     """Per-step state; derives the audio window for each video window on H3's grid."""
+
+    # Recent ComfyUI consumes these axes from the state. H3 always has the same two axes.
+    modality_dims: list[int] = field(init=False, default_factory=lambda: [VIDEO_DIM, AUDIO_DIM])
 
     def prepare_window(self, window: cw.IndexListContextWindow, model) -> cw.IndexListContextWindow:
         idx = list(window.index_list)
@@ -394,7 +399,8 @@ class H3ContextHandler(cw.IndexListContextHandler):
 
     # ---- noise -------------------------------------------------------------------------------
 
-    def _apply_freenoise(self, noise, conds, seed):
+    def _apply_freenoise(self, noise, conds, seed, model=None):
+        # H3 uses its own timing grid. Newer core passes the model; older core omits it.
         latent_shapes = self._get_latent_shapes(conds)
         if latent_shapes is None or len(latent_shapes) != 2:
             return noise
@@ -414,7 +420,7 @@ class H3ContextHandler(cw.IndexListContextHandler):
         self._model = model
         self.set_step(timestep, model_options)
         ws = self._build_window_state(x_in, conds, model)
-        dims = (VIDEO_DIM, AUDIO_DIM)
+        dims = ws.modality_dims
         windows = self.get_context_windows(model, ws.latents[0], model_options)
         total_windows = len(windows)
         relative = self.fuse_method.name == cw.ContextFuseMethods.RELATIVE

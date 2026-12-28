@@ -6,10 +6,12 @@ that verifies slicing, audio mapping, packing/unpacking and fusion for both moda
 It also checks per-window shapes, audio tick ranges, payload/keyframe remapping and layouts.
 """
 import math
+from types import SimpleNamespace
 
 import torch
 
 import comfy.conds
+import comfy.context_windows as cw
 import comfy.utils
 from comfy.ldm.minimax.model import PackedLayout
 
@@ -198,8 +200,17 @@ def test_freenoise_shapes():
     conds, latent_shapes, _ = build_conds(345, 6, 8, 16, [])
     x, _ = comfy.utils.pack_latents([torch.randn(latent_shapes[0]), torch.randn(latent_shapes[1])])
     handler = H3ContextHandler(G.frames_to_tokens(141), 15)
-    out = handler._apply_freenoise(x.clone(), conds, seed=1)
-    assert out.shape == x.shape and not torch.equal(out, x)
+    guider = SimpleNamespace(conds={"positive": conds[0]}, model_patcher=SimpleNamespace(model=FakeModel()))
+    extra_args = {"model_options": {"context_handler": handler}, "seed": 1}
+
+    def capture_noise(guider, sigmas, extra_args, callback, noise):
+        return noise
+
+    out = cw._sampler_sample_wrapper(capture_noise, guider, None, extra_args, None, x.clone())
+    assert out.shape == x.shape
+    original = comfy.utils.unpack_latents(x, latent_shapes)
+    shuffled = comfy.utils.unpack_latents(out, latent_shapes)
+    assert all(not torch.equal(before, after) for before, after in zip(original, shuffled))
 
 
 if __name__ == "__main__":
