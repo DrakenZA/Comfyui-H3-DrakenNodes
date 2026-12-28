@@ -101,6 +101,15 @@ cache. Unmodified matrix values are copied bitwise from core; selected spatial
 phases are recomputed in float32 and cast to core's output dtype. Existing block
 replacements are chained, not overwritten.
 
+On CUDA, the corrected table and its temporary tensors are allocated within
+ComfyUI's native `comfy.model_prefetch.pause_malloc_graph()` context, because the
+table is reused across compiler block scopes. The cache keeps only a weak
+reference to the original table and releases its corrected table explicitly at
+the end of the forward (including exceptions). This is intended to prevent
+cross-scope allocation lifetime errors such as `cuMemFreeAsync` returning
+`CUDA_ERROR_INVALID_VALUE`. It does not disable the Comfy compiler, dynamic VRAM
+or the attention backend; the GPU crash fix still needs real CUDA validation.
+
 There are no global monkey patches, persistent VRAM caches, weight edits,
 extra denoising steps or custom sampling kernels. Native uniform mode uses the
 existing wrapper; a nonuniform pass pays for one extra rotation table and

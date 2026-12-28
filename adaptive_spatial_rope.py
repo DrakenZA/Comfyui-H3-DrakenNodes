@@ -1,6 +1,9 @@
 """Experimental frequency-selective H3 RoPE using native, call-local block patches."""
 
+from contextlib import nullcontext
+from importlib import import_module
 import math
+import weakref
 
 import torch
 
@@ -93,6 +96,74 @@ def selective_rotation_table(table, layout, inv_freq, scales, scope):
     return out
 
 
+def _cache_allocation_scope(device):
+    """Use Comfy's normal allocator for a tensor spanning compiler block scopes.
+
+    Native H3 creates its original table before entering the repeated "block"
+    malloc scopes. Our selective table is first built *inside* one of those
+    scopes, yet is consumed by subsequent blocks. Comfy's pause_malloc_graph
+    context is intended for allocations whose lifetime exceeds a graph scope.
+    Do not pause the actual model/attention computation.
+    """
+    if device.type != "cuda":
+        return nullcontext()
+    try:
+        model_prefetch = import_module("comfy.model_prefetch")
+    except ModuleNotFoundError as exc:
+        if exc.name == "comfy.model_prefetch":
+            return nullcontext()
+        raise
+    pause = getattr(model_prefetch, "pause_malloc_graph", None)
+    if pause is not None:
+        return pause()
+    # Older cores without the allocation compiler need no special handling.
+    # Fail explicitly rather than allocating a long-lived tensor in an active
+    # compiler on an intermediate core without the supported escape hatch.
+    recording = getattr(model_prefetch, "malloc_graph_recording", None)
+    enabled = getattr(model_prefetch, "malloc_graph_enabled", None)
+    if (recording is not None and recording()) or (enabled is not None and enabled(device)):
+        raise RuntimeError(
+            "H3 Adaptive Spatial RoPE: Comfy model compiler is active but "
+            "pause_malloc_graph is unavailable. Update ComfyUI or disable the compiler.")
+    return nullcontext()
+
+
+class _RotationTableCache:
+    """One corrected table per native table/layout, scoped to one wrapper call."""
+
+    def __init__(self):
+        self.native_ref = None
+        self.layout_id = None
+        self.corrected = None
+
+    def clear(self):
+        if self.corrected is not None:
+            # The corrected table was allocated outside the compiler. Drop the
+            # owning reference outside it too, including on exception paths.
+            with _cache_allocation_scope(self.corrected.device):
+                self.corrected = None
+        self.native_ref = None
+        self.layout_id = None
+
+    def get(self, table, layout, inv_freq, scales, scope):
+        if (self.native_ref is not None and self.native_ref() is table
+                and self.layout_id == id(layout)):
+            return self.corrected
+
+        self.clear()
+        # Pause around all allocation-heavy math, not just table.clone().
+        # Intermediate GPU tensors (sort, coordinate conversion, trig, etc.)
+        # must also be allocated/freed while the graph is paused.
+        with _cache_allocation_scope(table.device):
+            self.corrected = selective_rotation_table(table, layout, inv_freq, scales, scope)
+            # Do not extend the lifetime of Comfy's compiler-owned native table
+            # past _run_blocks. A weakref also prevents data_ptr/id reuse from
+            # becoming a false cache hit in a subsequent inner window.
+            self.native_ref = weakref.ref(table)
+            self.layout_id = id(layout)
+        return self.corrected
+
+
 def _check_conflicts(wrappers, *, already_applied=False):
     if wrappers.get(ORIGINAL_PATCH_KEY):
         raise ValueError("Use either H3 Spatial RoPE or H3 Adaptive Spatial RoPE, not both.")
@@ -137,9 +208,9 @@ class AdaptiveSpatialRoPEPatch:
         patches_replace = dict(opts.get("patches_replace") or {})
         replacements = dict(patches_replace.get("dit") or {})
         # The core builds one table per forward. Reuse our modified table across
-        # all blocks. Hold at most one native/modified pair per wrapper call;
-        # a different table/layout (e.g. an inner context window) invalidates it.
-        cache = [None, None, None]
+        # all blocks without retaining the native compiler-owned tensor. A new
+        # native table/layout (e.g. an inner context window) invalidates it.
+        cache = _RotationTableCache()
 
         def make_replacement(previous):
             def replace(args, extra):
@@ -149,12 +220,10 @@ class AdaptiveSpatialRoPEPatch:
                 table, layout = args.get("rope_freqs"), args.get("layout")
                 if table is None or layout is None:
                     raise ValueError("H3 Adaptive Spatial RoPE: this ComfyUI H3 block API is unsupported.")
-                if table is not cache[0] or layout is not cache[1]:
-                    cache[:] = [table, layout, selective_rotation_table(
-                        table, layout, model.rope.inv_freq, scales, self.reference_scope)]
+                corrected = cache.get(table, layout, model.rope.inv_freq, scales, self.reference_scope)
                 # Preserve any existing block replacement (e.g. an attention
                 # implementation). It sees the corrected rotation matrices.
-                patched_args = {**args, "rope_freqs": cache[2]}
+                patched_args = {**args, "rope_freqs": corrected}
                 if previous is not None:
                     return previous(patched_args, extra)
                 return extra["original_block"](patched_args)
@@ -167,7 +236,13 @@ class AdaptiveSpatialRoPEPatch:
             replacements[key] = make_replacement(replacements.get(key))
         patches_replace["dit"] = replacements
         opts["patches_replace"] = patches_replace
-        return executor(x, timestep, context, opts, **kwargs)
+        try:
+            return executor(x, timestep, context, opts, **kwargs)
+        finally:
+            # H3's outer forward closes the malloc graph after its diffusion
+            # executor returns. Clear explicitly while that graph is still
+            # available to pause, rather than letting closure GC free tensors.
+            cache.clear()
 
 
 def patch_model(model, mode="uniform", spatial_scale=1.0, high_freq_scale=0.85,

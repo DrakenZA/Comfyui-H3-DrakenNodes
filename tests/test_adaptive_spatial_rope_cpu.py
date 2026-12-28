@@ -3,9 +3,11 @@
 Standalone (only PyTorch): python tests/test_adaptive_spatial_rope_cpu.py
 Native tiny-model integration: python tests/test_adaptive_spatial_rope_cpu.py --comfy /path/to/ComfyUI
 """
+from contextlib import contextmanager, nullcontext
 import sys
 import types
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import patch
 
@@ -164,6 +166,99 @@ class PhaseTests(unittest.TestCase):
         self.assertIs(calls[0], observed[1])
         self.assertIs(options["patches_replace"]["dit"], original_dit)
         self.assertEqual(set(original_dit), {("double_block", 1), ("other", 0)})
+
+    def test_cache_allocation_and_release_are_paused(self):
+        events = []
+        depth = 0
+
+        @contextmanager
+        def paused(device):
+            nonlocal depth
+            depth += 1
+            try:
+                yield
+            finally:
+                depth -= 1
+
+        real_create = A.selective_rotation_table
+
+        def create(*args):
+            self.assertEqual(depth, 1)
+            events.append("created")
+            return real_create(*args)
+
+        with patch.object(A, "_cache_allocation_scope", new=paused), \
+                patch.object(A, "selective_rotation_table", new=create):
+            cache = A._RotationTableCache()
+            native = native_table(self.layout.position_ids, self.inv)
+            native_ref = weakref.ref(native)
+            corrected = cache.get(native, self.layout, self.inv, self.scales, "target_only")
+            self.assertIs(cache.get(native, self.layout, self.inv, self.scales, "target_only"), corrected)
+            corrected_ref = weakref.ref(corrected, lambda _: events.append(("released", depth)))
+            del corrected, native
+            self.assertIsNone(native_ref(), "Cache must not own the native table")
+            cache.clear()
+            self.assertIsNone(corrected_ref())
+            self.assertEqual(events, ["created", ("released", 1)])
+            self.assertIsNone(cache.native_ref)
+            self.assertIsNone(cache.layout_id)
+        self.assertEqual(depth, 0)
+
+    def test_cuda_scope_dispatch_and_legacy_guard(self):
+        fake = types.ModuleType("comfy.model_prefetch")
+        events = []
+
+        @contextmanager
+        def pause():
+            events.append("pause")
+            try:
+                yield
+            finally:
+                events.append("resume")
+
+        fake.pause_malloc_graph = pause
+        with patch.dict(sys.modules, {"comfy.model_prefetch": fake}):
+            with A._cache_allocation_scope(torch.device("cpu")):
+                self.assertFalse(events)
+            with A._cache_allocation_scope(torch.device("cuda")):
+                self.assertEqual(events, ["pause"])
+            self.assertEqual(events, ["pause", "resume"])
+            del fake.pause_malloc_graph
+            fake.malloc_graph_recording = lambda: False
+            fake.malloc_graph_enabled = lambda device: False
+            self.assertIsInstance(A._cache_allocation_scope(torch.device("cuda")), nullcontext)
+            fake.malloc_graph_enabled = lambda device: True
+            with self.assertRaisesRegex(RuntimeError, "pause_malloc_graph is unavailable"):
+                A._cache_allocation_scope(torch.device("cuda"))
+
+    def test_wrapper_releases_cache_on_error(self):
+        owner = self
+        instances = []
+
+        class Cache(A._RotationTableCache):
+            def __init__(self):
+                super().__init__()
+                instances.append(self)
+
+        class Executor:
+            class_obj = types.SimpleNamespace(
+                rope=types.SimpleNamespace(inv_freq=owner.inv), blocks=[0])
+
+            def __call__(self, x, timestep, context, opts, **kwargs):
+                native = native_table(owner.layout.position_ids, owner.inv)
+                replace = opts["patches_replace"]["dit"]["double_block", 0]
+                replace({"rope_freqs": native, "layout": owner.layout},
+                        {"original_block": lambda args: None})
+                owner.assertIsNotNone(instances[0].corrected)
+                raise RuntimeError("synthetic failure")
+
+        wrapper = A.AdaptiveSpatialRoPEPatch(self.scales, "static", .6, .9, "target_only")
+        with patch.object(A, "_RotationTableCache", new=Cache):
+            with self.assertRaisesRegex(RuntimeError, "synthetic failure"):
+                wrapper.wrap(Executor(), None, None, None, {})
+        self.assertIsNone(instances[0].corrected)
+        self.assertIsNone(instances[0].native_ref)
+        self.assertIsNone(instances[0].layout_id)
 
     def test_uniform_delegates_legacy_and_conflicts(self):
         wrapper = A.AdaptiveSpatialRoPEPatch((.625,)*3, "static", .6, .9, "target_only")
