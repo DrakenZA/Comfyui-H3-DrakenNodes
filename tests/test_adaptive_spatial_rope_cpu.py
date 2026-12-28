@@ -275,8 +275,60 @@ class PhaseTests(unittest.TestCase):
         self.assertIs(bypass.wrap(lambda x,t,c,o,**k:o, None,None,None,opts), opts)
 
 
+class ScaleRangeTests(unittest.TestCase):
+    def test_expanded_range_ui_and_model_validation(self):
+        inputs = A.H3AdaptiveSpatialRoPE.INPUT_TYPES()["required"]
+        fields = ("spatial_scale", "high_freq_scale", "mid_freq_scale", "low_freq_scale")
+        for field in fields:
+            self.assertEqual(inputs[field][1]["min"], 0.5)
+            self.assertEqual(inputs[field][1]["max"], 3.0)
+            self.assertEqual(inputs[field][1]["step"], 0.001)
+        self.assertEqual(S.H3SpatialRoPE.INPUT_TYPES()["required"]["spatial_scale"][1]["max"], 1.5)
+
+        class Diffusion:
+            patch_size = (1, 2, 2)
+            rope = types.SimpleNamespace(inv_freq=types.SimpleNamespace(numel=lambda: 3))
+
+        class Model:
+            wrappers = {}
+            def get_model_object(self, key):
+                return Diffusion()
+            def clone(self):
+                return Model()
+            def add_wrapper_with_key(self, kind, key, wrapper):
+                self.wrapper = wrapper
+
+        h3 = types.ModuleType("comfy.ldm.minimax.model")
+        h3.MiniMaxH3Model = Diffusion
+        minimax = types.ModuleType("comfy.ldm.minimax")
+        minimax.model = h3
+        ldm = types.ModuleType("comfy.ldm")
+        ldm.minimax = minimax
+        comfy = types.ModuleType("comfy")
+        comfy.ldm = ldm
+        ext = types.ModuleType("comfy.patcher_extension")
+        ext.WrappersMP = types.SimpleNamespace(DIFFUSION_MODEL="diffusion_model")
+        comfy.patcher_extension = ext
+        modules = {m.__name__: m for m in (comfy, ldm, minimax, h3, ext)}
+
+        with patch.dict(sys.modules, modules):
+            model = Model()
+            for high in (1.75, 2.0, 3.0):
+                out = A.patch_model(model, mode="frequency_selective", high_freq_scale=high,
+                                    mid_freq_scale=1.5, low_freq_scale=1.0, schedule="static")
+                self.assertEqual(out.wrapper.__self__.scales, (high, 1.5, 1.0))
+            out = A.patch_model(model, mode="uniform", spatial_scale=3.0, schedule="static")
+            self.assertEqual(out.wrapper.__self__.scales, (3.0, 3.0, 3.0))
+            for val in (0.49, 3.001, float("nan"), float("inf")):
+                for field in fields:
+                    with self.assertRaisesRegex(ValueError, "between 0.5 and 3.0"):
+                        A.patch_model(model, **{field: val})
+
+
 def test_adaptive_spatial_rope():
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(PhaseTests))
+    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
+                               for cls in (PhaseTests, ScaleRangeTests))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
     assert result.wasSuccessful(), "Adaptive Spatial RoPE phase/wrapper tests failed"
 
 

@@ -42,7 +42,9 @@ band may help, hurt or do nothing; the purpose is to find out.
 For a fixed aspect ratio, `0.625 = 480/768` matches the native 768p adjacent-token
 spacing in H3's normalized position grid, but it shrinks the overall positional
 extent and does **not** simulate the extra 768p tokens or reconstruct missing
-information. The node exposes scales in [0.5,1.5] with 0.001 resolution.
+information. The node exposes scales in [0.5,3.0] with 0.001 resolution. Scales above
+1.5 are experimental and may degrade spatial coherence or motion; broader
+limits allow testing, not a claim of better detail.
 
 ## Denoising schedules
 

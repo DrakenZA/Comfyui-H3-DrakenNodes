@@ -14,6 +14,8 @@ MODES = ("uniform", "frequency_selective")
 SCHEDULES = ("static", "smooth_ramp", "smooth_fade")
 MOTION_MEMORY_KEY = "DrakenH3MotionMemory"
 CENTER = 16.0
+MIN_SCALE = 0.5
+MAX_SCALE = 3.0
 
 
 def schedule_weight(schedule, start, end, timestep, options):
@@ -251,8 +253,8 @@ def patch_model(model, mode="uniform", spatial_scale=1.0, high_freq_scale=0.85,
     if mode not in MODES or schedule not in SCHEDULES or reference_scope not in SCOPES:
         raise ValueError("Unknown H3 Adaptive Spatial RoPE mode, schedule or reference scope.")
     values = (spatial_scale, high_freq_scale, mid_freq_scale, low_freq_scale)
-    if any(not math.isfinite(s) or not 0.5 <= s <= 1.5 for s in values):
-        raise ValueError("H3 Adaptive Spatial RoPE scales must be finite and between 0.5 and 1.5.")
+    if any(not math.isfinite(s) or not MIN_SCALE <= s <= MAX_SCALE for s in values):
+        raise ValueError(f"H3 Adaptive Spatial RoPE scales must be finite and between {MIN_SCALE} and {MAX_SCALE}.")
     if not (math.isfinite(start_percent) and math.isfinite(end_percent)
             and 0 <= start_percent < end_percent <= 1):
         raise ValueError("H3 Adaptive Spatial RoPE requires 0 <= start_percent < end_percent <= 1.")
@@ -282,7 +284,7 @@ class H3AdaptiveSpatialRoPE:
     @classmethod
     def INPUT_TYPES(cls):
         def scale(default, tooltip):
-            return ("FLOAT", {"default": default, "min": 0.5, "max": 1.5, "step": 0.001,
+            return ("FLOAT", {"default": default, "min": MIN_SCALE, "max": MAX_SCALE, "step": 0.001,
                               "tooltip": tooltip})
         return {"required": {
             "model": ("MODEL",),
